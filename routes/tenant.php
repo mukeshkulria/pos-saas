@@ -11,6 +11,7 @@ use App\Http\Controllers\Tenant\ProductController;
 use App\Http\Controllers\Tenant\POSController;
 use App\Http\Controllers\Tenant\InventoryController;
 use App\Http\Controllers\Tenant\ReportController;
+use App\Http\Controllers\Tenant\SettingsController;
 
 /*
 |--------------------------------------------------------------------------
@@ -46,6 +47,7 @@ Route::middleware([
 
         // POS Module
         Route::get('/pos', [POSController::class, 'index'])->name('tenant.pos.index');
+        Route::post('/pos/create-razorpay-order', [POSController::class, 'createRazorpayOrder'])->name('tenant.pos.create-razorpay-order');
         Route::post('/pos/checkout', [POSController::class, 'checkout'])->name('tenant.pos.checkout');
         Route::get('/pos/receipt/{id}', [POSController::class, 'receipt'])->name('tenant.pos.receipt');
         Route::get('/pos/history', [POSController::class, 'history'])->name('tenant.pos.history');
@@ -61,5 +63,9 @@ Route::middleware([
 
         // Reports
         Route::get('/reports', [ReportController::class, 'index'])->name('tenant.reports.index');
+
+        // Settings
+        Route::get('/settings/payment', [SettingsController::class, 'payment'])->name('tenant.settings.payment');
+        Route::post('/settings/payment', [SettingsController::class, 'updatePayment'])->name('tenant.settings.payment.update');
     });
 });

@@ -17,7 +17,7 @@
                 @foreach($products as $product)
                     <div class="col product-card-wrapper" data-name="{{ strtolower($product->name) }}" data-sku="{{ strtolower($product->sku) }}" data-barcode="{{ $product->barcode }}">
                         <div class="card bg-dark text-white border-secondary h-100 p-2 position-relative cursor-pointer hover-effect" 
-                             onclick="addToCart({{ $product->id }}, '{{ $product->name }}', {{ $product->price }}, {{ $product->stock }})">
+                             onclick="addToCart({{ $product->id }}, '{{ addslashes($product->name) }}', {{ $product->price }}, {{ $product->stock }})">
                             <div class="card-body p-2 d-flex flex-column justify-content-between">
                                 <div>
                                     <div class="d-flex justify-content-between mb-1">
@@ -82,6 +82,11 @@
                 <!-- Dynamic cart inputs generated in JS -->
                 <div id="hidden-cart-inputs"></div>
 
+                <!-- Razorpay Hidden Inputs -->
+                <input type="hidden" name="razorpay_payment_id" id="razorpay_payment_id">
+                <input type="hidden" name="razorpay_order_id" id="razorpay_order_id">
+                <input type="hidden" name="razorpay_signature" id="razorpay_signature">
+
                 <!-- Customer Details -->
                 <div class="mb-3">
                     <label for="customer_id" class="form-label">Customer</label>
@@ -128,7 +133,7 @@
                 <!-- Payment Method Select -->
                 <div class="mb-3">
                     <label class="form-label">Payment Method</label>
-                    <div class="d-flex gap-2">
+                    <div class="d-flex flex-wrap gap-2">
                         <input type="radio" class="btn-check" name="payment_method" id="pay_cash" value="cash" checked>
                         <label class="btn btn-outline-success flex-grow-1" for="pay_cash">Cash</label>
 
@@ -137,6 +142,11 @@
 
                         <input type="radio" class="btn-check" name="payment_method" id="pay_upi" value="upi">
                         <label class="btn btn-outline-primary flex-grow-1" for="pay_upi">UPI</label>
+
+                        <input type="radio" class="btn-check" name="payment_method" id="pay_razorpay" value="razorpay">
+                        <label class="btn btn-outline-warning flex-grow-1" for="pay_razorpay">
+                            <i class="bi bi-phone"></i> Razorpay
+                        </label>
 
                         <input type="radio" class="btn-check" name="payment_method" id="pay_upi_fail" value="upi_fail">
                         <label class="btn btn-outline-danger flex-grow-1" for="pay_upi_fail">
@@ -166,8 +176,10 @@
     }
 </style>
 
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script>
     let cart = [];
+    let currentTotal = 0;
 
     // Setup Idempotency Key
     document.addEventListener("DOMContentLoaded", function() {
@@ -198,7 +210,88 @@
                 }
             });
         });
+
+        // Checkout form submission interception for Razorpay
+        document.getElementById('checkout-form').addEventListener('submit', function(e) {
+            let paymentMethod = document.querySelector('input[name="payment_method"]:checked').value;
+            
+            if (paymentMethod === 'razorpay') {
+                e.preventDefault(); // Prevent default submission
+                
+                let btnPay = document.getElementById('btn-pay');
+                btnPay.disabled = true;
+                btnPay.innerHTML = '<i class="bi bi-hourglass-split me-2"></i> Initializing Payment...';
+
+                // Call backend to create Razorpay Order
+                fetch('{{ route("tenant.pos.create-razorpay-order") }}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                    },
+                    body: JSON.stringify({
+                        amount: currentTotal
+                    })
+                })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.error) {
+                        alert("Error: " + data.error);
+                        resetPayButton();
+                        return;
+                    }
+
+                    // Initialize Razorpay Checkout
+                    var options = {
+                        "key": data.key,
+                        "amount": data.amount,
+                        "currency": "INR",
+                        "name": "{{ $tenant->company_name ?? 'POS Store' }}",
+                        "description": "POS Transaction",
+                        "order_id": data.order_id,
+                        "handler": function (response) {
+                            // On success, populate hidden fields and submit form
+                            document.getElementById('razorpay_payment_id').value = response.razorpay_payment_id;
+                            document.getElementById('razorpay_order_id').value = response.razorpay_order_id;
+                            document.getElementById('razorpay_signature').value = response.razorpay_signature;
+                            
+                            btnPay.innerHTML = '<i class="bi bi-check-circle-fill me-2"></i> Verifying...';
+                            document.getElementById('checkout-form').submit(); // programmatic submit bypasses the event listener
+                        },
+                        "prefill": {
+                            "name": "Walk-in Customer",
+                            "contact": "9999999999"
+                        },
+                        "theme": {
+                            "color": "#3399cc"
+                        },
+                        "modal": {
+                            "ondismiss": function(){
+                                resetPayButton();
+                            }
+                        }
+                    };
+                    var rzp1 = new Razorpay(options);
+                    rzp1.on('payment.failed', function (response){
+                        alert("Payment Failed: " + response.error.description);
+                        resetPayButton();
+                    });
+                    rzp1.open();
+                })
+                .catch(error => {
+                    console.error("Error:", error);
+                    alert("Failed to initialize payment.");
+                    resetPayButton();
+                });
+            }
+        });
     });
+
+    function resetPayButton() {
+        let btnPay = document.getElementById('btn-pay');
+        btnPay.disabled = false;
+        btnPay.innerHTML = '<i class="bi bi-credit-card-2-front-fill me-2"></i> Complete Payment & Checkout';
+    }
 
     function generateIdempotencyKey() {
         let key = 'pos_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
@@ -308,6 +401,8 @@
 
         let tax = Math.round((subtotal - discount) * (taxRate / 100) * 100) / 100;
         let total = Math.max(0, (subtotal - discount) + tax);
+        
+        currentTotal = total;
 
         document.getElementById('txt-subtotal').innerText = subtotal.toFixed(2);
         document.getElementById('txt-discount').innerText = discount.toFixed(2);

@@ -32,6 +32,7 @@ class POSService
         $discountAmount = $data['discount_amount'] ?? 0;
         $taxRate = $data['tax_rate'] ?? 0; // percentage, e.g., 18 for 18%
         $paymentMethod = $data['payment_method'] ?? 'cash';
+        $razorpayPaymentId = $data['razorpay_payment_id'] ?? null;
 
         // 1. Duplicate Payment Prevention via Idempotency Key
         if ($idempotencyKey) {
@@ -65,6 +66,12 @@ class POSService
                     ->where('product_id', $productId)
                     ->lockForUpdate()
                     ->first();
+
+                // INTERVIEW DEMO: Force a delay to guarantee a deadlock when testing concurrency
+                if (isset($data['demo_sleep']) && $data['demo_sleep']) {
+                    Log::channel('stderr')->info("Lock acquired for product {$productId}. Sleeping to simulate race...");
+                    usleep(500000); // 0.5 seconds
+                }
 
                 if (!$inventory || $inventory->stock_quantity < $quantity) {
                     Log::error("Stock shortage. Product: {$product->name}, Required: {$quantity}, Available: " . ($inventory ? $inventory->stock_quantity : 0));
@@ -134,7 +141,7 @@ class POSService
                 'sale_id' => $sale->id,
                 'amount' => $payableAmount,
                 'payment_method' => $paymentMethod,
-                'transaction_id' => 'TXN_' . strtoupper(uniqid()),
+                'transaction_id' => $razorpayPaymentId ?? ('TXN_' . strtoupper(uniqid())),
                 'status' => 'successful'
             ]);
 
